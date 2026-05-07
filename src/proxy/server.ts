@@ -110,10 +110,35 @@ async function fetchWithTimeout(
   }
 }
 
+function modelRequiresGeminiThinkingBudget(model: string): boolean {
+  return model.startsWith('google/gemini-3.1') || model.startsWith('google/gemini-2.5-pro');
+}
+
+function normalizeGeminiThinkingBudget(parsed: Record<string, unknown>, model: string): void {
+  if (!modelRequiresGeminiThinkingBudget(model)) return;
+
+  const maxOut = typeof parsed.max_tokens === 'number' ? parsed.max_tokens : 16_384;
+  const budgetTokens = Math.min(maxOut, 8_192);
+  const thinking = parsed.thinking;
+  if (thinking && typeof thinking === 'object' && !Array.isArray(thinking)) {
+    parsed.thinking = {
+      ...thinking,
+      type: 'enabled',
+      budget_tokens: budgetTokens,
+    };
+  } else {
+    parsed.thinking = {
+      type: 'enabled',
+      budget_tokens: budgetTokens,
+    };
+  }
+}
+
 function replaceModelInBody(body: string, model: string): string {
   try {
     const parsed = JSON.parse(body);
     parsed.model = model;
+    normalizeGeminiThinkingBudget(parsed, model);
     return JSON.stringify(parsed);
   } catch {
     return body;
@@ -451,6 +476,7 @@ export function createProxy(options: ProxyOptions): http.Server {
                 logger.debug(`[franklin] max_tokens: ${original || 'unset'} → ${parsed.max_tokens} (last output: ${lastOut || 'none'})`);
               }
             }
+            normalizeGeminiThinkingBudget(parsed, requestModel);
             body = JSON.stringify(parsed);
           } catch {
             /* not JSON, pass through */
@@ -485,6 +511,7 @@ export function createProxy(options: ProxyOptions): http.Server {
             try {
               const parsed = JSON.parse(body);
               parsed.model = requestModel;
+              normalizeGeminiThinkingBudget(parsed, requestModel);
               body = JSON.stringify(parsed);
             } catch { /* body not JSON, skip */ }
             logger.warn(`[franklin] ⚠️  Safety net: resolved unrouted ${virtualName} → ${requestModel}`);
